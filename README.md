@@ -27,11 +27,21 @@ El VST3 queda en `build/BaggiDrums_artefacts/Release/VST3/`. Copialo a `C:\Progr
 - Escala de la FFT inversa calibrada en tiempo de ejecucion (no se asume el backend).
 - El kick no pasa por HPSS (su cola senoidal se perderia); el resto usa una sola mascara estereo (imagen intacta).
 
-## Interfaz
+## Interfaz (estilo GRAVITY)
 
+- **Pestañas** KICK / SNARE / CLAP / HAT / PERC con el numero de golpes encontrados.
+- **Pantalla grande**: suelta la cancion (o clic para elegir archivo). Despues muestra la onda del one-shot:
+  clic = escuchar, **arrastrar la onda = soltar el .wav en la Playlist**. Las dos asas recortan inicio y final
+  (la diagonal marca el fade final; la etiqueta indica los ms).
+- **GOLPE < 2/5 >**: cambia entre los mejores golpes encontrados de ese instrumento.
+- **CLEAN**: 0 % = golpe tal cual esta en la mezcla, 100 % = clon promediado + limpieza HPSS.
+- **ARRASTRAR A FL**: arrastra el one-shot actual (.wav 32-bit float) al DAW.
+- Opciones extra: SENSIBILIDAD, PROMEDIO, TECHO (true peak), FADE FINAL, TEMPO (con /2 y x2), CUANTIZAR + rejilla,
+  TONO detectado, RE-ANALIZAR y **ARRASTRAR MIDI** (patron de bateria al piano roll).
 - Reescalable (arrastra la esquina; relacion 3:2).
-- 6 temas: MINT, SUNSET, OCEAN (tricolor) y PLOMO, NEGRO, LILA (solidos). Puntos de color arriba a la derecha.
-- Tipografia en negrita. **Doble clic en una perilla** -> escribes el valor y Enter (Esc cancela).
+- 7 temas, boton arriba a la derecha (muestra el siguiente): NEGRO, CLARO, PLOMO, LILA (solidos) y VOLT, SUNSET, OCEAN (tricolor).
+- **Doble clic** en cualquier slider o en su pastilla de valor -> escribes el valor y Enter (Esc cancela).
+- SENSIBILIDAD y PROMEDIO se aplican al pulsar RE-ANALIZAR; el resto actua al instante.
 
 ## Limites honestos (leer)
 

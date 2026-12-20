@@ -6,7 +6,8 @@
 
 namespace baggi
 {
-struct FinishSettings { float ceilingDb = -1.0f; float fadeMs = 25.0f; };
+// startMs: recorte extra del inicio. lengthMs: duracion forzada (0 = automatica por caida a -66 dB).
+struct FinishSettings { float ceilingDb = -1.0f; float fadeMs = 25.0f; float startMs = 0.0f; float lengthMs = 0.0f; };
 
 inline juce::AudioBuffer<float> finishOneShot (const juce::AudioBuffer<float>& in, double sr, int cls, FinishSettings fs)
 {
@@ -44,6 +45,7 @@ inline juce::AudioBuffer<float> finishOneShot (const juce::AudioBuffer<float>& i
         if (m > pk * 0.00316f) { start = i; break; }
     }
     start = std::max (0, start - (int) (0.0005 * sr));
+    start = std::min (n - 64, start + (int) (fs.startMs * 0.001 * sr));
     for (int j = start; j > std::max (1, start - (int) (0.002 * sr)); --j)
         if (ms[(size_t) j - 1] * ms[(size_t) j] <= 0.0f) { start = j; break; }
 
@@ -56,7 +58,8 @@ inline juce::AudioBuffer<float> finishOneShot (const juce::AudioBuffer<float>& i
         for (int i = 0; i < 64; ++i) s += (double) ms[(size_t) (b + i)] * ms[(size_t) (b + i)];
         if (std::sqrt (s / 64.0) > thr) end = b + 64;
     }
-    end = std::min ({ end, n, start + (int) (clsSeconds (cls) * sr) });
+    if (fs.lengthMs > 0.0f) end = std::min (n, start + (int) (fs.lengthMs * 0.001 * sr));
+    else                    end = std::min ({ end, n, start + (int) (clsSeconds (cls) * sr) });
     const int len = end - start;
     if (len < 32) return {};
 

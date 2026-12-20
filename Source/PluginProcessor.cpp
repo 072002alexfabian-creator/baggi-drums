@@ -24,8 +24,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout BaggiProcessor::createLayout
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "fade", 1 },  "Fade final",   NormalisableRange<float> (5.0f, 80.0f, 1.0f), 25.0f));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "qstr", 1 },  "Cuantizacion", NormalisableRange<float> (0.0f, 100.0f, 1.0f), 100.0f));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "qgrid", 1 }, "Rejilla", StringArray { "1/8", "1/16", "1/32", "1/8T", "1/16T" }, 1));
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "clean", 1 }, "Clean", NormalisableRange<float> (0.0f, 100.0f, 1.0f), 100.0f));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "theme", 1 }, "Tema",
-                 StringArray { "MINT", "SUNSET", "OCEAN", "PLOMO", "NEGRO", "LILA" }, 0));
+                 StringArray { "NEGRO", "CLARO", "PLOMO", "LILA", "VOLT", "SUNSET", "OCEAN" }, 0));
     return { p.begin(), p.end() };
 }
 
@@ -159,6 +160,7 @@ void BaggiProcessor::runAnalysis()
     if (res != nullptr && ! cancelFlag)
     {
         { const juce::ScopedLock sl (lock); session = res; }
+        ++serial;
         setStatus ("Listo", 1.0f);
     }
     busy = false;
@@ -167,6 +169,9 @@ void BaggiProcessor::runAnalysis()
 
 void BaggiProcessor::handleAsyncUpdate()
 {
+    pick.fill (0);
+    startMs.fill (0.0);
+    endMs.fill (0.0);
     if (auto s = getSession())
         if (auto* p = apvts.getParameter ("bpm"))
             p->setValueNotifyingHost (p->convertTo0to1 ((float) juce::jlimit (40.0, 240.0, s->bpm)));
@@ -174,17 +179,76 @@ void BaggiProcessor::handleAsyncUpdate()
 }
 
 //==============================================================================
-void BaggiProcessor::audition (int cls)
+int BaggiProcessor::pickCount (int cls) const
 {
     auto s = getSession();
-    if (s == nullptr || s->shots[(size_t) cls].getNumSamples() == 0) return;
+    return s != nullptr ? (int) s->shots[(size_t) cls].size() : 0;
+}
 
-    baggi::FinishSettings fs { apvts.getRawParameterValue ("ceil")->load(), apvts.getRawParameterValue ("fade")->load() };
-    auto fin = baggi::finishOneShot (s->shots[(size_t) cls], s->sr, cls, fs);
-    if (fin.getNumSamples() == 0) return;
+void BaggiProcessor::setPick (int cls, int idx)
+{
+    pick[(size_t) cls] = juce::jmax (0, idx);
+    startMs[(size_t) cls] = 0.0;
+    endMs[(size_t) cls] = 0.0;
+}
+
+void BaggiProcessor::setTrim (int cls, double s, double e) { startMs[(size_t) cls] = s; endMs[(size_t) cls] = e; }
+
+const BaggiProcessor::Rendered& BaggiProcessor::rendered (int cls)
+{
+    static const Rendered empty;
+    auto s = getSession();
+    if (s == nullptr || s->shots[(size_t) cls].empty()) return empty;
+
+    auto& ce = cache[(size_t) cls];
+    const int idx = juce::jlimit (0, (int) s->shots[(size_t) cls].size() - 1, pick[(size_t) cls]);
+    const double clean = apvts.getRawParameterValue ("clean")->load() / 100.0;
+    const double ceilDb = apvts.getRawParameterValue ("ceil")->load();
+    const double fadeMs = apvts.getRawParameterValue ("fade")->load();
+    const double st = startMs[(size_t) cls], en = endMs[(size_t) cls];
+
+    const std::array<double, 8> key { (double) serial.load(), (double) idx, clean, ceilDb, fadeMs, st, en, 0.0 };
+    if (ce.valid && ce.key == key) return ce.r;
+
+    const auto& sh = s->shots[(size_t) cls][(size_t) idx];
+    const int n = std::min (sh.raw.getNumSamples(), sh.clean.getNumSamples());
+    juce::AudioBuffer<float> mix (2, n);
+    for (int ch = 0; ch < 2; ++ch)
+        for (int i = 0; i < n; ++i)
+            mix.setSample (ch, i, (float) ((1.0 - clean) * sh.raw.getSample (ch, i) + clean * sh.clean.getSample (ch, i)));
+
+    // vista sin recortar + duracion automatica (solo dependen de golpe / clean / techo)
+    const std::array<double, 5> akey { (double) serial.load(), (double) idx, clean, ceilDb, 0.0 };
+    if (! ce.autoValid || ce.autoKey != akey)
+    {
+        auto a = baggi::finishOneShot (mix, s->sr, cls, { (float) ceilDb, (float) fadeMs, 0.0f, 0.0f });
+        ce.autoMs = a.getNumSamples() > 0 ? a.getNumSamples() * 1000.0 / s->sr : 200.0;
+        ce.r.view = baggi::finishOneShot (mix, s->sr, cls, { (float) ceilDb, 5.0f, 0.0f, (float) (baggi::clsSeconds (cls) * 1000.0) });
+        ce.autoKey = akey;
+        ce.autoValid = true;
+    }
+
+    const double viewMs = ce.r.view.getNumSamples() * 1000.0 / s->sr;
+    ce.r.sr = s->sr;
+    ce.r.autoMs = ce.autoMs;
+    ce.r.axisMs = juce::jlimit (80.0, std::max (80.0, viewMs), ce.autoMs * 1.6);
+    ce.r.startMs = st;
+    ce.r.endMs = std::max (en > 0.0 ? en : ce.autoMs, st + 8.0);
+    ce.r.out = baggi::finishOneShot (mix, s->sr, cls,
+                                     { (float) ceilDb, (float) fadeMs, (float) st, en > 0.0 ? (float) std::max (8.0, en - st) : 0.0f });
+    ce.key = key;
+    ce.valid = true;
+    return ce.r;
+}
+
+void BaggiProcessor::audition (int cls)
+{
+    const auto& r = rendered (cls);
+    auto s = getSession();
+    if (s == nullptr || r.out.getNumSamples() == 0) return;
 
     const juce::SpinLock::ScopedLockType l (previewLock);
-    previewBuf = std::move (fin);
+    previewBuf = r.out;
     previewRatio = s->sr / hostSr;
     previewPos = 0;
     previewOn = true;
@@ -195,12 +259,12 @@ void BaggiProcessor::audition (int cls)
 juce::File BaggiProcessor::exportShot (int cls)
 {
     auto s = getSession();
-    if (s == nullptr || s->shots[(size_t) cls].getNumSamples() == 0) return {};
+    const auto& r = rendered (cls);
+    if (s == nullptr || r.out.getNumSamples() == 0) return {};
 
-    baggi::FinishSettings fs { apvts.getRawParameterValue ("ceil")->load(), apvts.getRawParameterValue ("fade")->load() };
-    auto fin = baggi::finishOneShot (s->shots[(size_t) cls], s->sr, cls, fs);
-    auto f = tempDir().getChildFile (juce::File::createLegalFileName (s->name + "_" + baggi::clsName (cls) + ".wav"));
-    return baggi::writeWav (f, fin, s->sr) ? f : juce::File();
+    auto f = tempDir().getChildFile (juce::File::createLegalFileName (
+                 s->name + "_" + baggi::clsName (cls) + "_" + juce::String (pick[(size_t) cls] + 1) + ".wav"));
+    return baggi::writeWav (f, r.out, s->sr) ? f : juce::File();
 }
 
 juce::File BaggiProcessor::exportMidi()

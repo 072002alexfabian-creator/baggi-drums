@@ -3,35 +3,35 @@
 #include "Ui.h"
 
 //==============================================================================
-// Tarjeta de un instrumento: forma de onda, nº de golpes, clic = escuchar, arrastrar = soltar el .wav en el DAW.
-class PadCard : public juce::Component
+// Pantalla grande: zona de suelta (vacio) / progreso / onda del one-shot con asas de inicio y final.
+//   - clic en la onda: escuchar      - arrastrar la onda fuera: soltar el .wav en el DAW
+//   - arrastrar las asas: recortar inicio y final (la linea diagonal marca el fade final)
+class WaveDisplay : public juce::Component
 {
 public:
-    PadCard (BaggiProcessor& p, int c) : proc (p), cls (c) { setMouseCursor (juce::MouseCursor::DraggingHandCursor); }
+    explicit WaveDisplay (BaggiProcessor& p) : proc (p) {}
+
+    int cls = 0;
+    bool dropHighlight = false;
+    std::function<void()> onChooseFile;
+
     void paint (juce::Graphics&) override;
-    void mouseDown (const juce::MouseEvent&) override { dragged = false; }
+    void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
-    void mouseUp (const juce::MouseEvent& e) override { if (! dragged && e.mouseWasClicked()) proc.audition (cls); }
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
 
 private:
+    struct Geo { juce::Rectangle<float> wa; double axisMs = 300, startMs = 0, endMs = 200; float xs = 0, xe = 0, xf = 0; };
+    Geo geo() const;
+    int hitHandle (juce::Point<float>) const;
+    void moveHandle (float x);
+    void paintEmpty (juce::Graphics&, juce::Rectangle<float>, float u);
+    bool isLoaded() const;
+
     BaggiProcessor& proc;
-    int cls;
+    int dragMode = 0;
     bool dragged = false;
-    std::shared_ptr<baggi::Session> cached;
-    int cachedW = 0;
-    std::vector<float> peaks;
-};
-
-// Asa para arrastrar el .mid directo al piano roll
-class MidiHandle : public juce::Component
-{
-public:
-    explicit MidiHandle (BaggiProcessor& p) : proc (p) { setMouseCursor (juce::MouseCursor::DraggingHandCursor); }
-    void paint (juce::Graphics&) override;
-    void mouseDrag (const juce::MouseEvent&) override;
-private:
-    BaggiProcessor& proc;
-    bool busyDrag = false;
 };
 
 //==============================================================================
@@ -49,33 +49,36 @@ public:
 
     bool isInterestedInFileDrag (const juce::StringArray&) override;
     void filesDropped (const juce::StringArray&, int, int) override;
-    void fileDragEnter (const juce::StringArray&, int, int) override { dragOver = true; repaint(); }
-    void fileDragExit (const juce::StringArray&) override { dragOver = false; repaint(); }
+    void fileDragEnter (const juce::StringArray&, int, int) override { display.dropHighlight = true; display.repaint(); }
+    void fileDragExit (const juce::StringArray&) override { display.dropHighlight = false; display.repaint(); }
 
 private:
     void timerCallback() override;
-    void changeListenerCallback (juce::ChangeBroadcaster*) override { repaint(); }
+    void changeListenerCallback (juce::ChangeBroadcaster*) override { refreshSession(); }
     void applyTheme (int idx);
-    void paintInfo (juce::Graphics&, juce::Rectangle<float>, float s);
-    void panel (juce::Graphics&, juce::Rectangle<float>, float s);
+    void refreshSession();
+    void selectClass (int c);
+    void stepPick (int d);
     void scaleBpm (double k);
+    void openChooser();
 
     BaggiProcessor& proc;
     baggi::LnF lnf;
+    int curCls = 0, shownTheme = -1;
+    std::shared_ptr<baggi::Session> lastSession;
 
-    std::array<std::unique_ptr<baggi::ThemeDot>, 6> dots;
-    std::array<std::unique_ptr<PadCard>, baggi::NumCls> pads;
-    std::unique_ptr<baggi::Knob> kSens, kAvg, kCeil, kFade, kBpm, kStr;
+    baggi::ThemePill themePill;
+    juce::TextButton openBtn { "ABRIR" }, reBtn { "RE-ANALIZAR" }, halfBtn { "/2" }, dblBtn { "x2" };
+    std::array<std::unique_ptr<baggi::TabButton>, baggi::NumCls> tabs;
+    WaveDisplay display;
+    baggi::RoundButton prevBtn { false }, nextBtn { true };
+    baggi::DragButton flBtn { "ARRASTRAR A FL" }, midiBtn { "ARRASTRAR MIDI" };
+    std::unique_ptr<baggi::PillSlider> sClean, sSens, sAvg, sCeil, sFade, sBpm, sQstr;
     juce::ComboBox grid;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> gridAttach;
-    juce::TextButton loadBtn { "ABRIR CANCION" }, reBtn { "RE-ANALIZAR" }, halfBtn { "/2" }, dblBtn { "x2" };
-    MidiHandle midiHandle;
     std::unique_ptr<juce::FileChooser> chooser;
 
-    juce::Rectangle<int> infoRect, leftRect, rightRect;
-    bool dragOver = false;
-    int shownTheme = -1;
-    std::shared_ptr<baggi::Session> lastSession;
+    juce::Rectangle<int> golpeRect, keyRect, footRect;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BaggiEditor)
 };

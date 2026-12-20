@@ -37,7 +37,7 @@ public:
     void setStateInformation (const void*, int) override;
 
     //==========================================================================
-    // API para la interfaz
+    // API para la interfaz (todo desde el hilo de mensajes)
     void loadSong (const juce::File& file);
     void reanalyse();
     bool isBusy() const noexcept { return busy.load(); }
@@ -45,9 +45,23 @@ public:
     juce::String getStatus() const;
     std::shared_ptr<baggi::Session> getSession() const;
 
+    // Resultado ya procesado de un instrumento con la seleccion actual (golpe, CLEAN, recortes...)
+    struct Rendered
+    {
+        juce::AudioBuffer<float> out;    // lo que se escucha / exporta
+        juce::AudioBuffer<float> view;   // sin recortar, para dibujar la onda
+        double sr = 44100.0, autoMs = 200.0, axisMs = 300.0, startMs = 0.0, endMs = 200.0;
+    };
+    const Rendered& rendered (int cls);
+
+    int  pickCount (int cls) const;
+    int  getPick (int cls) const { return pick[(size_t) cls]; }
+    void setPick (int cls, int idx);
+    void setTrim (int cls, double startMs, double endMs);   // endMs = 0 -> final automatico
+
     void audition (int cls);
-    juce::File exportShot (int cls);   // renderiza con los parametros actuales y devuelve el .wav temporal
-    juce::File exportMidi();           // idem para el .mid
+    juce::File exportShot (int cls);   // .wav temporal con los parametros actuales
+    juce::File exportMidi();           // .mid temporal
 
     juce::AudioProcessorValueTreeState apvts;
 
@@ -64,11 +78,25 @@ private:
     juce::File pending, lastFile;
     std::atomic<bool> cancelFlag { false }, busy { false };
     std::atomic<float> progress { 0.0f };
+    std::atomic<int> serial { 0 };
     mutable juce::CriticalSection lock;
     juce::String status;
     std::shared_ptr<baggi::Session> session;
 
-    // audicion (reproduce el one-shot terminado por la salida del plugin)
+    std::array<int, baggi::NumCls> pick {};
+    std::array<double, baggi::NumCls> startMs {}, endMs {};
+
+    struct CacheEntry
+    {
+        bool valid = false, autoValid = false;
+        std::array<double, 8> key {};
+        std::array<double, 5> autoKey {};
+        double autoMs = 200.0;
+        Rendered r;
+    };
+    std::array<CacheEntry, baggi::NumCls> cache;
+
+    // audicion
     juce::SpinLock previewLock;
     juce::AudioBuffer<float> previewBuf, scratch;
     juce::LagrangeInterpolator interp[2];

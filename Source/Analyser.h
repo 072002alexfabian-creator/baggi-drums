@@ -25,6 +25,13 @@ struct Hit
     std::array<float, 8> f {};   // 5 bandas, log2(centroide/1k), planitud, decaimiento(s)
 };
 
+// Un golpe candidato: version cruda (tal cual esta en la mezcla) y version limpia (clon promediado + HPSS).
+struct Shot
+{
+    juce::AudioBuffer<float> raw, clean;
+    int sample = 0;
+};
+
 struct Session
 {
     juce::String name, keyName = "--";
@@ -32,7 +39,7 @@ struct Session
     int keyRoot = 0;
     bool minor = false;
     std::vector<Hit> hits;
-    std::array<juce::AudioBuffer<float>, NumCls> shots;   // clones crudos (estereo)
+    std::array<std::vector<Shot>, NumCls> shots;   // mejores golpes por instrumento, ordenados de mejor a peor
     std::array<int, NumCls> used {}, total {};
 };
 
@@ -132,15 +139,25 @@ public:
                        { return a->clean * a->iso * a->typ > b->clean * b->iso * b->typ; });
             if ((int) good.size() > cfg.averageHits) good.resize ((size_t) cfg.averageHits);
 
-            auto shot = cloneAverage (songIn, good, sr, c);
-
-            if (clsDepth (c) > 0.0f)
+            for (size_t i = 0; i < good.size(); ++i)
             {
-                auto p = percussivePart (stft, { shot.getReadPointer (0), shot.getReadPointer (1) }, shot.getNumSamples(), clsDepth (c));
-                for (int ch = 0; ch < 2; ++ch)
-                    std::copy (p[(size_t) ch].begin(), p[(size_t) ch].end(), shot.getWritePointer (ch));
+                // el golpe i es la referencia; los demas se alinean a el y se promedian
+                std::vector<const Hit*> order { good[i] };
+                for (size_t j = 0; j < good.size(); ++j) if (j != i) order.push_back (good[j]);
+
+                Shot sh;
+                sh.sample = good[i]->sample;
+                sh.raw    = grab (songIn, good[i]->sample - 256, 256 + (int) (clsSeconds (c) * sr));
+                sh.clean  = cloneAverage (songIn, order, sr, c);
+
+                if (clsDepth (c) > 0.0f)
+                {
+                    auto p = percussivePart (stft, { sh.clean.getReadPointer (0), sh.clean.getReadPointer (1) }, sh.clean.getNumSamples(), clsDepth (c));
+                    for (int ch = 0; ch < 2; ++ch)
+                        std::copy (p[(size_t) ch].begin(), p[(size_t) ch].end(), sh.clean.getWritePointer (ch));
+                }
+                s->shots[(size_t) c].push_back (std::move (sh));
             }
-            s->shots[(size_t) c] = std::move (shot);
             s->used[(size_t) c] = (int) good.size();
         }
 
