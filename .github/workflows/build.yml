@@ -1,0 +1,22 @@
+name: Compilar BAGGI DRUMS (Windows)
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configurar
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+      - name: Compilar
+        run: cmake --build build --config Release --parallel
+      - name: Guardar plugin compilado
+        uses: actions/upload-artifact@v4
+        with:
+          name: BAGGI-DRUMS-Windows
+          path: |
+            build/BaggiDrums_artefacts/Release/VST3/
+            build/BaggiDrums_artefacts/Release/Standalone/
